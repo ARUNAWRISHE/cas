@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Build & cache
+dist/
+build/
+.vite/
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite3
+*.log
+.DS_Store
