@@ -56,19 +56,18 @@ router.get("/absent-staff", async (req, res) => {
     res.json({ rows: result.rows });
   } catch (error) {
     console.error("Error fetching absent staff:", error);
-    res.status(500).json({ error: "Failed to fetch absent staff", detail: error.message });
+    res.status(500).json({ error: "Failed to fetch absent staff" });
   }
 });
 
 /**
  * POST /api/hod/generate-alter-requests
- * Auto-creates PENDING alter_requests for all affected classes today.
- * Uses ON CONFLICT to skip classes that already have an alter_request.
+ * Auto-creates PENDING alter_requests for all affected classes today
+ * scoped to the logged-in HOD's department.
  */
 router.post("/generate-alter-requests", async (req, res) => {
   try {
-    // Guard: only generate alter_requests if attendance has been taken today.
-    // If zero attendance records exist, we can't know who's absent yet.
+    const dept = req.user.department_id;
     const attendanceCheck = await pool.query(
       `SELECT COUNT(*) AS count FROM attendance WHERE date = CURRENT_DATE`
     );
@@ -108,7 +107,8 @@ router.post("/generate-alter-requests", async (req, res) => {
         NOW() + INTERVAL '15 minutes'
       FROM timetable t
       JOIN staff s ON s.id = t.staff_id
-      WHERE t.day_of_week = EXTRACT(DOW FROM CURRENT_DATE)
+      WHERE s.department_id = $1
+        AND t.day_of_week = EXTRACT(DOW FROM CURRENT_DATE)
         AND NOT EXISTS (
           SELECT 1
           FROM attendance a
@@ -118,14 +118,14 @@ router.post("/generate-alter-requests", async (req, res) => {
       ON CONFLICT (class_name, class_date, start_time) DO NOTHING
     `;
 
-    const result = await pool.query(query);
+    const result = await pool.query(query, [dept]);
     res.json({
       message: "Alter requests generated",
       inserted: result.rowCount,
     });
   } catch (error) {
     console.error("Error generating alter requests:", error);
-    res.status(500).json({ error: "Failed to generate alter requests", detail: error.message });
+    res.status(500).json({ error: "Failed to generate alter requests" });
   }
 });
 
@@ -195,10 +195,17 @@ router.get("/affected-classes", async (req, res) => {
 router.get("/swap-candidates", async (req, res) => {
   try {
     const { absent_staff_id, start_time, end_time } = req.query;
+    const dept = req.user.department_id;
 
     if (!absent_staff_id || !start_time || !end_time) {
       return res.status(400).json({
         error: "absent_staff_id, start_time, and end_time are required",
+      });
+    }
+
+    if (String(start_time) >= String(end_time)) {
+      return res.status(400).json({
+        error: "start_time must be earlier than end_time",
       });
     }
 
@@ -219,17 +226,14 @@ router.get("/swap-candidates", async (req, res) => {
           )) / 60
         ) AS free_minutes
       FROM staff s
-      WHERE s.department_id = (
-          SELECT department_id
-          FROM staff
-          WHERE id = $1
-      )
-      -- Exclude staff marked absent today (they appear as absent_staff_id in alter_requests)
+      WHERE s.department_id = $4
+      -- Exclude staff marked absent today
       AND s.id NOT IN (
           SELECT DISTINCT ar.absent_staff_id
           FROM alter_requests ar
           WHERE ar.class_date = CURRENT_DATE
       )
+      -- Exclude staff teaching their own class in the requested window
       AND NOT EXISTS (
           SELECT 1
           FROM timetable t
@@ -238,12 +242,22 @@ router.get("/swap-candidates", async (req, res) => {
             AND t.start_time < $3::time
             AND t.end_time > $2::time
       )
+      -- Exclude staff already assigned to an overlapping swap today
+      AND NOT EXISTS (
+          SELECT 1
+          FROM alter_requests ar_assigned
+          WHERE ar_assigned.recommended_staff_id = s.id
+            AND ar_assigned.class_date = CURRENT_DATE
+            AND ar_assigned.status IN ('PENDING', 'APPROVED', 'AUTO_APPROVED', 'MODIFIED')
+            AND ar_assigned.start_time < $3::time
+            AND ar_assigned.end_time > $2::time
+      )
       AND s.id != $1
       AND s.is_active = true
       ORDER BY free_minutes DESC
     `;
 
-    const result = await pool.query(query, [absent_staff_id, start_time, end_time]);
+    const result = await pool.query(query, [absent_staff_id, start_time, end_time, dept]);
     res.json(result.rows);
   } catch (error) {
     console.error("Error fetching swap candidates:", error);
@@ -253,14 +267,22 @@ router.get("/swap-candidates", async (req, res) => {
 
 /**
  * POST /api/hod/assign-swap
- * Creates (or updates) an alter_request – assigns a swap candidate to an affected class
+ * Assigns an eligible same-department swap candidate to an affected class
  */
 router.post("/assign-swap", async (req, res) => {
   try {
-    const { alter_request_id, recommended_staff_id } = req.body;
+    const { alter_request_id, recommended_staff_id } = req.body || {};
 
     if (!alter_request_id || !recommended_staff_id) {
       return res.status(400).json({ error: "alter_request_id and recommended_staff_id are required" });
+    }
+
+    const candidateCheck = await pool.query(
+      `SELECT id FROM staff WHERE id = $1 AND department_id = $2 AND is_active = true LIMIT 1`,
+      [recommended_staff_id, req.user.department_id]
+    );
+    if (candidateCheck.rowCount === 0) {
+      return res.status(400).json({ error: "Recommended staff member is not active in this department" });
     }
 
     const query = `
@@ -272,6 +294,7 @@ router.post("/assign-swap", async (req, res) => {
         expires_at = NOW() + INTERVAL '1 hour'
       WHERE id = $1
         AND department_id = $4
+        AND absent_staff_id != $2
       RETURNING
         id AS alter_request_id,
         class_name,
@@ -291,7 +314,7 @@ router.post("/assign-swap", async (req, res) => {
     ]);
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: "Alter request not found" });
+      return res.status(404).json({ error: "Alter request not found or invalid candidate" });
     }
 
     // Attach staff names
@@ -308,7 +331,7 @@ router.post("/assign-swap", async (req, res) => {
     });
   } catch (error) {
     console.error("Error assigning swap:", error);
-    res.status(500).json({ error: "Failed to assign swap", detail: error.message });
+    res.status(500).json({ error: "Failed to assign swap" });
   }
 });
 

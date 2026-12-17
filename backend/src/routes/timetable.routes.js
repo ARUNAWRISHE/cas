@@ -1,8 +1,26 @@
 import { Router } from "express";
 import crypto from "crypto";
 import { pool } from "../config/db.js";
+import { requireTimetableEditor } from "../middlewares/auth.js";
 
 const router = Router();
+const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+const ALLOWED_ROLES = new Set(["HOD", "STAFF", "ADMIN"]);
+
+function isValidDay(day) {
+  const n = Number(day);
+  return Number.isInteger(n) && n >= 0 && n <= 6;
+}
+
+function isValidTimeRange(startTime, endTime) {
+  return (
+    typeof startTime === "string" &&
+    typeof endTime === "string" &&
+    TIME_REGEX.test(startTime) &&
+    TIME_REGEX.test(endTime) &&
+    startTime < endTime
+  );
+}
 
 const SLOT_BY_START_TIME = {
   "08:00:00": "P1",
@@ -115,17 +133,25 @@ router.get("/classes/:deptId", async (req, res) => {
   }
 });
 
-router.post("/classes", async (req, res) => {
-  const { class_name, department_id, day_of_week, start_time, end_time, subject, staff_id } = req.body;
+router.post("/classes", requireTimetableEditor, async (req, res) => {
+  const { class_name, department_id, day_of_week, start_time, end_time, subject, staff_id } = req.body || {};
 
   if (!class_name || !department_id) {
     return res.status(400).json({ error: "class_name and department_id are required" });
   }
 
-  if (!day_of_week || !start_time || !end_time || !subject || !staff_id) {
+  if (day_of_week === undefined || day_of_week === null || !start_time || !end_time || !subject || !staff_id) {
     return res.status(400).json({
       error: "day_of_week, start_time, end_time, subject and staff_id are required for class creation",
     });
+  }
+
+  if (!isValidDay(day_of_week)) {
+    return res.status(400).json({ error: "day_of_week must be an integer between 0 and 6" });
+  }
+
+  if (!isValidTimeRange(start_time, end_time)) {
+    return res.status(400).json({ error: "Invalid start_time/end_time range" });
   }
 
   try {
@@ -223,11 +249,15 @@ router.get("/timetable/:className", async (req, res) => {
   }
 });
 
-router.post("/timetable", async (req, res) => {
-  const { class_name, day_of_week, start_time, end_time, subject, staff_id, department_id } = req.body;
+router.post("/timetable", requireTimetableEditor, async (req, res) => {
+  const { class_name, day_of_week, start_time, end_time, subject, staff_id, department_id } = req.body || {};
 
-  if (!class_name || !day_of_week || !start_time || !end_time || !subject || !department_id) {
+  if (!class_name || day_of_week === undefined || day_of_week === null || !start_time || !end_time || !subject || !department_id) {
     return res.status(400).json({ error: "Missing required timetable fields" });
+  }
+
+  if (!isValidDay(day_of_week) || !isValidTimeRange(start_time, end_time)) {
+    return res.status(400).json({ error: "Invalid day_of_week or time range" });
   }
 
   try {
@@ -253,7 +283,7 @@ router.post("/timetable", async (req, res) => {
   }
 });
 
-router.put("/timetable/:id", async (req, res) => {
+router.put("/timetable/:id", requireTimetableEditor, async (req, res) => {
   const { id } = req.params;
   const { day_of_week, start_time, end_time, subject, staff_id, department_id } = req.body;
 
@@ -296,7 +326,7 @@ router.put("/timetable/:id", async (req, res) => {
   }
 });
 
-router.delete("/timetable/:id", async (req, res) => {
+router.delete("/timetable/:id", requireTimetableEditor, async (req, res) => {
   const { id } = req.params;
 
   try {
@@ -313,8 +343,22 @@ router.delete("/timetable/:id", async (req, res) => {
   }
 });
 
-router.post("/timetable/batch", async (req, res) => {
+router.post("/timetable/batch", requireTimetableEditor, async (req, res) => {
   const { creates = [], updates = [], deletes = [] } = req.body || {};
+  if (!Array.isArray(creates) || !Array.isArray(updates) || !Array.isArray(deletes)) {
+    return res.status(400).json({ error: "creates, updates, and deletes must be arrays" });
+  }
+
+  for (const item of creates) {
+    if (!item?.class_name || !isValidDay(item?.day_of_week) || !isValidTimeRange(item?.start_time, item?.end_time) || !item?.subject || !item?.department_id) {
+      return res.status(400).json({ error: "Invalid create entry in timetable batch" });
+    }
+  }
+  for (const item of updates) {
+    if (!item?.id || !isValidDay(item?.day_of_week) || !isValidTimeRange(item?.start_time, item?.end_time) || !item?.subject) {
+      return res.status(400).json({ error: "Invalid update entry in timetable batch" });
+    }
+  }
 
   const client = await pool.connect();
 
@@ -432,11 +476,14 @@ router.get("/staff/:deptId", async (req, res) => {
   }
 });
 
-router.post("/staff", async (req, res) => {
-  const { name, email, department_id, role = "STAFF", rfid_uid } = req.body;
+router.post("/staff", requireTimetableEditor, async (req, res) => {
+  const { name, email, department_id, role = "STAFF", rfid_uid } = req.body || {};
 
   if (!name || !department_id) {
     return res.status(400).json({ error: "name and department_id are required" });
+  }
+  if (!ALLOWED_ROLES.has(role)) {
+    return res.status(400).json({ error: "Invalid staff role" });
   }
 
   try {
@@ -458,12 +505,15 @@ router.post("/staff", async (req, res) => {
   }
 });
 
-router.put("/staff/:id", async (req, res) => {
+router.put("/staff/:id", requireTimetableEditor, async (req, res) => {
   const { id } = req.params;
-  const { name, email, department_id, role } = req.body;
+  const { name, email, department_id, role } = req.body || {};
 
   if (!name || !department_id) {
     return res.status(400).json({ error: "name and department_id are required" });
+  }
+  if (role && !ALLOWED_ROLES.has(role)) {
+    return res.status(400).json({ error: "Invalid staff role" });
   }
 
   try {
@@ -507,7 +557,7 @@ router.put("/staff/:id", async (req, res) => {
   }
 });
 
-router.delete("/staff/:id", async (req, res) => {
+router.delete("/staff/:id", requireTimetableEditor, async (req, res) => {
   const { id } = req.params;
 
   try {

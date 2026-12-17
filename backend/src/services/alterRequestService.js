@@ -98,6 +98,15 @@ export async function generateAlterRequests() {
           WHERE ar2.absent_staff_id = s.id
             AND ar2.class_date = CURRENT_DATE
         )
+        -- Not already assigned to an overlapping swap today
+        AND NOT EXISTS (
+          SELECT 1 FROM alter_requests ar3
+          WHERE ar3.recommended_staff_id = s.id
+            AND ar3.class_date = CURRENT_DATE
+            AND ar3.status IN ('PENDING', 'APPROVED', 'AUTO_APPROVED', 'MODIFIED')
+            AND ar3.start_time < pr.end_time
+            AND ar3.end_time > pr.start_time
+        )
       ORDER BY pr.id,
         COALESCE(
           (SELECT MAX(t.end_time)

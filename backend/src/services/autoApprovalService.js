@@ -33,8 +33,8 @@ export async function autoApproveAlterRequests() {
       AND recommended_staff_id IS NOT NULL
       -- Convert start_time (time) to timestamp for comparison with NOW
       -- If start_time is 09:00, this becomes '2026-03-13 08:20:00 IST'
-      AND (CURRENT_DATE + start_time AT TIME ZONE 'Asia/Kolkata')
-          <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata' + INTERVAL '40 minutes')
+      AND (CURRENT_DATE + start_time)
+          <= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata') + INTERVAL '40 minutes')
     RETURNING id, absent_staff_id, class_name, start_time
   `;
 

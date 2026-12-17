@@ -7,10 +7,16 @@ import timetableRoutes from "./routes/timetable.routes.js";
 import { requireAuth, requireHOD } from "./middlewares/auth.js";
 
 const app = express();
+const extraOrigins = (process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 const allowedOrigins = [
   process.env.FRONTEND_URL || "https://kite-cas.vercel.app/",
   process.env.FRONTEND_URL_LOCAL || "http://localhost:5173",
   "http://127.0.0.1:5173",
+  ...extraOrigins,
 ].map((origin) => origin.replace(/\/$/, ""));
 
 app.use(
@@ -53,12 +59,17 @@ app.get("/api/db-test", async (_, res) => {
     console.error("Database connection error:", error);
     res.status(500).json({ 
       status: "ERROR", 
-      message: "Database connection failed",
-      error: error.message || String(error),
-      code: error.code,
-      hint: "Make sure PostgreSQL is running and the DATABASE_URL in .env is correct"
+      message: "Database connection failed"
     });
   }
+});
+
+app.use((err, req, res, next) => {
+  if (err?.message === "Not allowed by CORS") {
+    return res.status(403).json({ error: "Not allowed by CORS" });
+  }
+  console.error("Unhandled error:", err);
+  res.status(500).json({ error: "Internal server error" });
 });
 
 export default app;
