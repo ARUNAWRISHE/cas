@@ -3,13 +3,13 @@
  * Load and validate environment variables
  */
 
-require('dotenv').config();
+import "dotenv/config";
 
 const env = {
-  NODE_ENV: process.env.NODE_ENV || 'development',
+  NODE_ENV: process.env.NODE_ENV || "development",
   PORT: process.env.PORT || 5000,
-  API_URL: process.env.API_URL || 'http://localhost:5000',
-  FRONTEND_URL: process.env.FRONTEND_URL || 'http://localhost:5173',
+  API_URL: process.env.API_URL || "http://localhost:5000",
+  FRONTEND_URL: process.env.FRONTEND_URL || "http://localhost:5173",
 };
 
-module.exports = env;
+export default env;

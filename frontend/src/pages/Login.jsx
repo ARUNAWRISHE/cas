@@ -7,7 +7,6 @@ import ipsLogo from '../assets/ips-logo.png'
 import '../styles/global.css'
 
 const TIMETABLE_ONLY_EMAIL = 'shanmugasundaram@college.edu'
-const TIMETABLE_ONLY_PASSWORD = '123123'
 
 function Login() {
   const [email, setEmail] = useState('')
@@ -24,8 +23,7 @@ function Login() {
     setLoading(true)
 
     const normalizedEmail = email.trim().toLowerCase()
-    const isTimetableOnlyUser =
-      normalizedEmail === TIMETABLE_ONLY_EMAIL && password === TIMETABLE_ONLY_PASSWORD
+    const isTimetableOnlyUser = normalizedEmail === TIMETABLE_ONLY_EMAIL
 
     try {
       const data = await loginAPI(email, password, {

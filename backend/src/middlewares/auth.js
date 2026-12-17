@@ -1,10 +1,35 @@
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 
-const JWT_SECRET = process.env.JWT_SECRET || "cas-secret-key-change-in-production";
+let ephemeralSecret;
+
+export function getJwtSecret() {
+  const configured = process.env.JWT_SECRET?.trim();
+  if (
+    configured &&
+    configured !== "cas-secret-key-change-in-production" &&
+    configured !== "replace-with-a-long-random-jwt-secret"
+  ) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("JWT_SECRET must be configured in production.");
+  }
+  if (!ephemeralSecret) {
+    ephemeralSecret = crypto.randomBytes(32).toString("hex");
+    console.warn(
+      "Warning: JWT_SECRET not set or using placeholder; generated ephemeral dev secret."
+    );
+  }
+  return ephemeralSecret;
+}
+
+export const TIMETABLE_ONLY_EMAIL = (
+  process.env.TIMETABLE_ONLY_EMAIL || "shanmugasundaram@college.edu"
+).toLowerCase();
 
 /**
  * Middleware: verify JWT and attach user info to req.user
- * Expected token payload: { id, email, name, role, department_id, department_name }
  */
 export function requireAuth(req, res, next) {
   const header = req.headers.authorization;
@@ -14,10 +39,10 @@ export function requireAuth(req, res, next) {
 
   try {
     const token = header.split(" ")[1];
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, getJwtSecret());
     req.user = decoded;
     next();
-  } catch (err) {
+  } catch {
     return res.status(401).json({ error: "Invalid or expired token" });
   }
 }
@@ -33,4 +58,13 @@ export function requireHOD(req, res, next) {
   next();
 }
 
-export { JWT_SECRET };
+/**
+ * Middleware: require HOD role or designated timetable coordinator account
+ */
+export function requireTimetableEditor(req, res, next) {
+  const email = req.user?.email?.toLowerCase();
+  if (req.user && (req.user.role === "HOD" || email === TIMETABLE_ONLY_EMAIL)) {
+    return next();
+  }
+  return res.status(403).json({ error: "Timetable management access required" });
+}

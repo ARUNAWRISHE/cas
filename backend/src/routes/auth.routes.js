@@ -2,11 +2,9 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { pool } from "../config/db.js";
-import { JWT_SECRET } from "../middlewares/auth.js";
+import { getJwtSecret, TIMETABLE_ONLY_EMAIL } from "../middlewares/auth.js";
 
 const router = Router();
-const TIMETABLE_ONLY_EMAIL = "shanmugasundaram@college.edu";
-const TIMETABLE_ONLY_PASSWORD = "123123";
 
 /**
  * POST /api/auth/login
@@ -15,18 +13,14 @@ const TIMETABLE_ONLY_PASSWORD = "123123";
  */
 router.post("/login", async (req, res) => {
   try {
-    const { email, password, portal } = req.body;
-    const normalizedEmail = email.trim().toLowerCase();
-    const isTimetableOnlyUser = normalizedEmail === TIMETABLE_ONLY_EMAIL;
-    const timetableCredentialsMatch = isTimetableOnlyUser && password === TIMETABLE_ONLY_PASSWORD;
+    const { email, password, portal } = req.body || {};
 
-    if (!email || !password) {
+    if (!email || !password || typeof email !== "string" || typeof password !== "string") {
       return res.status(400).json({ error: "Email and password are required" });
     }
 
-    if (isTimetableOnlyUser && !timetableCredentialsMatch) {
-      return res.status(401).json({ error: "Invalid email or password" });
-    }
+    const normalizedEmail = email.trim().toLowerCase();
+    const isTimetableOnlyUser = normalizedEmail === TIMETABLE_ONLY_EMAIL;
 
     if (portal === "timetable" && !isTimetableOnlyUser) {
       return res.status(403).json({ error: "Timetable portal is restricted" });
@@ -36,13 +30,12 @@ router.post("/login", async (req, res) => {
       return res.status(403).json({ error: "Use timetable access for this account" });
     }
 
-    // Look up the staff member by email
     const staffResult = await pool.query(
       `SELECT s.id, s.name, s.email, s.password_hash, s.role, s.department_id,
               d.name AS department_name
        FROM staff s
        JOIN departments d ON d.id = s.department_id
-       WHERE s.email = $1`,
+       WHERE LOWER(s.email) = $1`,
       [normalizedEmail]
     );
 
@@ -52,7 +45,6 @@ router.post("/login", async (req, res) => {
 
     const staff = staffResult.rows[0];
 
-    // Optional portal constraints for role-specific login pages.
     if (portal === "hod" && staff.role !== "HOD") {
       return res.status(403).json({ error: "Only HODs can log in to this portal" });
     }
@@ -61,21 +53,17 @@ router.post("/login", async (req, res) => {
       return res.status(403).json({ error: "Role not allowed for timetable portal" });
     }
 
-    // Check password
-    if (!isTimetableOnlyUser) {
-      if (!staff.password_hash) {
-        return res.status(401).json({
-          error: "Password not set. Contact admin to set your password.",
-        });
-      }
-
-      const passwordValid = await bcrypt.compare(password, staff.password_hash);
-      if (!passwordValid) {
-        return res.status(401).json({ error: "Invalid email or password" });
-      }
+    if (!staff.password_hash) {
+      return res.status(401).json({
+        error: "Password not set. Contact admin to set your password.",
+      });
     }
 
-    // Generate JWT (expires in 12 hours)
+    const passwordValid = await bcrypt.compare(password, staff.password_hash);
+    if (!passwordValid) {
+      return res.status(401).json({ error: "Invalid email or password" });
+    }
+
     const payload = {
       id: staff.id,
       email: staff.email,
@@ -85,7 +73,7 @@ router.post("/login", async (req, res) => {
       department_name: staff.department_name,
     };
 
-    const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "12h" });
+    const token = jwt.sign(payload, getJwtSecret(), { expiresIn: "12h" });
 
     res.json({
       token,
@@ -93,7 +81,7 @@ router.post("/login", async (req, res) => {
     });
   } catch (error) {
     console.error("Login error:", error);
-    res.status(500).json({ error: "Login failed", detail: error.message });
+    res.status(500).json({ error: "Login failed" });
   }
 });
 
@@ -109,7 +97,7 @@ router.get("/me", async (req, res) => {
 
   try {
     const token = header.split(" ")[1];
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, getJwtSecret());
     res.json({ user: decoded });
   } catch {
     return res.status(401).json({ error: "Invalid or expired token" });
